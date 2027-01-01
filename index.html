@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data: https:; media-src 'self' blob:; connect-src 'self' https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org https://catalogue.bnf.fr https://www.googleapis.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0f4a3f">
+  <title>Ma bibliothèque</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icones/icone-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="vue" tabindex="-1"></main>
+  <a id="barre-chrono" href="#/seance" hidden></a>
+  <nav id="nav" aria-label="Navigation principale">
+    <a href="#/" data-onglet="bibliotheque">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l3.5-.9 3.6 15-3.5.9z"/></svg>Livres</a>
+    <a href="#/lecture" data-onglet="lecture">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Séances</a>
+    <a href="#/ajouter" data-onglet="ajouter">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Ajouter</a>
+    <a href="#/defis" data-onglet="defis">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h13l-3 4.500 3 4.500H5"/></svg>Défis</a>
+    <a href="#/reglages" data-onglet="reglages">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></svg>Réglages</a>
+  </nav>
+  <dialog id="dialogue"></dialog>
+  <div id="message" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

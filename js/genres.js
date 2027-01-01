@@ -1,0 +1,26 @@
+// Genres proposés par défaut, par famille. Les genres personnels s'ajoutent dans les réglages.
+export const FAMILLES = {
+  'Romans et récits': ['Roman', 'Classique', 'Roman contemporain', 'Roman historique', "Roman d'aventures", 'Roman psychologique',
+    'Roman philosophique', 'Roman social', "Roman d'apprentissage", 'Roman épistolaire', 'Roman autobiographique', 'Autofiction',
+    'Biographie romancée', 'Saga familiale', 'Roman de guerre', 'Roman du terroir', 'Roman humoristique', 'Feel-good', 'Satire',
+    'Réalisme magique', 'Western', 'Littérature LGBTQ+', 'Littérature expérimentale', 'Nouvelles', 'Conte', 'Fable', 'Mythes et légendes'],
+  'Policier et suspense': ['Policier', 'Roman noir', 'Cosy mystery', 'Policier historique', 'Thriller', 'Thriller psychologique',
+    'Thriller politique', 'Thriller juridique', 'Thriller médical', 'Espionnage', 'True crime'],
+  'Science-fiction': ['Science-fiction', 'Anticipation', 'Dystopie', 'Utopie', 'Post-apocalyptique', 'Space opera', 'Hard science-fiction',
+    'Cyberpunk', 'Steampunk', 'Uchronie', 'Voyage dans le temps'],
+  'Fantasy, fantastique et horreur': ['Fantasy', 'High fantasy', 'Dark fantasy', 'Urban fantasy', 'Fantasy historique', 'Cosy fantasy',
+    'Romantasy', 'Fantastique', 'Merveilleux', 'Bit-lit', 'Horreur', 'Gothique'],
+  Romance: ['Romance', 'Romance contemporaine', 'Romance historique', 'Comédie romantique', 'New adult', 'Dark romance',
+    'Romance à suspense', 'Romance paranormale', 'Romance LGBTQ+', 'Érotique'],
+  'Jeunesse et ados': ['Jeunesse', 'Album illustré', 'Premières lectures', 'Documentaire jeunesse', 'Livre-jeu', 'Young adult'],
+  'BD et mangas': ['BD', 'Roman graphique', 'Comics', 'Manga', 'Shonen', 'Shojo', 'Seinen', 'Josei', 'Manhwa', 'Manhua', 'Webtoon', 'Light novel'],
+  'Poésie et théâtre': ['Poésie', 'Slam et chanson', 'Épopée', 'Théâtre', 'Tragédie', 'Comédie'],
+  'Vies et témoignages': ['Biographie', 'Autobiographie', 'Mémoires', 'Journal', 'Correspondance', 'Témoignage', 'Récit de voyage'],
+  'Essais et savoirs': ['Essai', 'Histoire', 'Philosophie', 'Psychologie', 'Sociologie', 'Anthropologie', 'Politique', 'Économie', 'Droit',
+    'Féminisme', 'Écologie', 'Religion et spiritualité', 'Ésotérisme', 'Éducation', 'Langues', 'Critique littéraire', 'Journalisme', 'Géographie',
+    'Sciences', 'Mathématiques', 'Astronomie', 'Médecine', 'Nature et animaux', 'Informatique'],
+  'Vie pratique': ['Développement personnel', 'Santé et bien-être', 'Cuisine', 'Jardinage', 'Bricolage', 'Loisirs créatifs', 'Parentalité',
+    'Sport', 'Voyage', 'Travail et entreprise', 'Finances personnelles'],
+  'Arts et culture': ['Art', 'Beau livre', 'Photographie', 'Architecture', 'Design', 'Mode', 'Musique', 'Cinéma', 'Humour'],
+};
+export const GENRES = Object.values(FAMILLES).flat();
