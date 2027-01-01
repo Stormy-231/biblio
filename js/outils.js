@@ -31,7 +31,8 @@ const fJour = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric'
 const fJourAnnee = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 const fHeure = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
 export const heure = (ms) => fHeure.format(ms);
-export const dateLongue = (iso) => fJourAnnee.format(new Date(`${iso}T12:00`));
+const premier = (t) => t.replace(/\b1 (?=\p{L})/u, '1er '); // « 1er janvier »
+export const dateLongue = (iso) => premier(fJourAnnee.format(new Date(`${iso}T12:00`)));
 export function jourRelatif(ms) {
   const jour = jourIso(new Date(ms));
   const hier = new Date();
@@ -39,7 +40,7 @@ export function jourRelatif(ms) {
   if (jour === jourIso()) return "Aujourd'hui";
   if (jour === jourIso(hier)) return 'Hier';
   const d = new Date(ms);
-  return (d.getFullYear() === new Date().getFullYear() ? fJour : fJourAnnee).format(d);
+  return premier((d.getFullYear() === new Date().getFullYear() ? fJour : fJourAnnee).format(d));
 }
 
 export function duree(s) {

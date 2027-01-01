@@ -3,7 +3,7 @@ import * as D from './donnees.js';
 import { h, sansAccents, lireIsbn, duree, horloge, heure, jourRelatif, jourIso, dateLongue, dateHeureLocale, pluriel } from './outils.js';
 import { parIsbn, parTexte, telechargerCouverture, reduireImage, tailleMoyenne, petiteCouverture, complement } from './catalogue.js';
 import { scanPossible, demarrerScan } from './scan.js';
-import { bilan, estimation, periodes } from './stats.js';
+import { bilan, calendrier, comparaison, estimation, periodes, pile, series } from './stats.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -625,7 +625,7 @@ function vueEtageres() {
 /* ---------- Statistiques ---------- */
 const nombre = (n) => Math.round(n).toLocaleString('fr-FR');
 const enteteStats = (titre, actif) => h`<header class="haut"><h1>${titre}</h1></header>
-  <nav class="puces segment" aria-label="Statistiques et défis">${[['#/stats', 'Statistiques'], ['#/defis', 'Défis']].map(([lien, t]) =>
+  <nav class="puces segment" aria-label="Statistiques et défis">${[['#/stats', 'En cours'], ['#/bilan', 'Bilan'], ['#/habitudes', 'Habitudes'], ['#/defis', 'Défis']].map(([lien, t]) =>
     h`<a class="puce" href="${lien}" ${lien === actif && h`aria-current="page"`}>${t}</a>`)}</nav>`;
 
 function texteEstimation(l) {
@@ -633,10 +633,18 @@ function texteEstimation(l) {
   if (e.reste === null) return 'Ajoute le nombre de pages du livre pour estimer la date de fin.';
   if (!e.vitesse) return 'La date de fin sera estimée après ta première séance.';
   const temps = `Encore environ ${duree(e.secondes)} de lecture`;
-  if (e.date) return h`Fin estimée vers le <b>${dateLongue(e.date)}</b>. ${temps}.${e.provisoire && ' Estimation à affiner avec quelques jours de lecture de plus.'}`;
+  const affiner = e.provisoire && ' Estimation à affiner avec quelques jours de lecture de plus.';
+  if (e.lointaine) return h`À ce rythme, tu le finiras <b>dans plus d'un an</b>. ${temps}.${affiner}`;
+  if (e.auPlusTot) return h`Fin estimée <b>${entreDates(e.auPlusTot, e.auPlusTard)}</b>. ${temps}.${affiner}`;
   return `${temps}. ${e.inactif ? 'Pas de séance depuis deux semaines, donc pas de date estimée.' : 'La date de fin sera estimée après une séance sur ce livre.'}`;
 }
-
+// « entre le 12 et le 18 janvier 2027 », sans répéter le mois ni l'année.
+function entreDates(a, b) {
+  if (a === b) return `vers le ${dateLongue(a)}`;
+  const mots = dateLongue(a).split(' ');
+  const debut = a.slice(0, 7) === b.slice(0, 7) ? mots[0] : a.slice(0, 4) === b.slice(0, 4) ? mots.slice(0, 2).join(' ') : mots.join(' ');
+  return `entre le ${debut} et le ${dateLongue(b)}`;
+}
 // Graduations rondes : 3 ou 4 lignes au plus.
 function graduations(max) {
   const brut = Math.max(max, 1) / 3;
@@ -660,48 +668,113 @@ function graphe(tranches, champ, { ligne = false, detail }) {
     <div class="g-plan">${ligne && h`<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${traits.map(([i, a, b]) =>
       h`<line x1="${((i + 0.5) / n) * 100}" y1="${100 - y(a)}" x2="${((i + 1.5) / n) * 100}" y2="${100 - y(b)}"/>`)}</svg>`}
     ${tranches.map((t, i) => h`<button type="button" class="g-col ${i < n / 3 ? 'debut' : i >= (2 * n) / 3 ? 'fin' : ''}" aria-label="${t.long} : ${detail(t)}">
-      ${t[champ] > 0 && (ligne ? h`<span class="g-point" style="bottom:${y(t[champ])}%"></span>` : h`<span class="g-barre" style="height:${y(t[champ])}%"></span>`)}
+      ${t[champ] > 0 && (ligne ? h`<span class="g-point" style="bottom:${y(t[champ])}%"></span>` : h`<span class="g-barre ${t.partielle && 'partielle'}" style="height:${y(t[champ])}%"></span>`)}
       ${i === iMax && t[champ] > 0 && h`<span class="g-max" style="bottom:${y(t[champ])}%">${nombre(t[champ])}</span>`}
-      <span class="g-bulle" aria-hidden="true"><b>${detail(t)}</b>${t.long}</span></button>`)}</div></div>
+      <span class="g-bulle" aria-hidden="true"><b>${detail(t)}</b>${t.long}${t.partielle && ', en cours'}</span></button>`)}</div></div>
     <div class="g-noms" aria-hidden="true">${tranches.map((t, i) => h`<span>${(n - 1 - i) % saut === 0 && t.court}</span>`)}</div></div>`;
 }
 
-const lignesClassement = (liste, max) => liste.map(({ nom, n }) => h`<li><span class="c-nom">${nom}</span><span class="c-nombre">${n}</span>
+const MESURES = {
+  livres: ['Livres', 'lectures terminées', nombre],
+  pages: ['Pages', 'pages lues', nombre],
+  temps: ['Temps', 'temps de lecture', duree],
+};
+const lignesClassement = (liste, max, format) => liste.map(({ nom, n }) => h`<li><span class="c-nom">${nom}</span><span class="c-nombre">${format(n)}</span>
   <span class="c-piste"><span style="width:${(n / max) * 100}%"></span></span></li>`);
-const classement = (titre, liste, aide) => h`<section><h2>${titre} <small>lectures terminées</small></h2>
-  ${liste.length ? h`<ul class="classement">${lignesClassement(liste.slice(0, 6), liste[0].n)}</ul>
-    ${liste.length > 6 && h`<details><summary>Voir les ${liste.length - 6} autres</summary><ul class="classement">${lignesClassement(liste.slice(6), liste[0].n)}</ul></details>`}`
-    : h`<p class="petit">${aide}</p>`}</section>`;
+function classement(titre, liste) {
+  const [, unite, format] = MESURES[mesureStats];
+  return h`<section><h3>${titre} <small>${unite}</small></h3>
+    ${liste.length ? h`<ul class="classement">${lignesClassement(liste.slice(0, 6), liste[0].n, format)}</ul>
+      ${liste.length > 6 && h`<details><summary>Voir les ${liste.length - 6} autres</summary><ul class="classement">${lignesClassement(liste.slice(6), liste[0].n, format)}</ul></details>`}`
+      : h`<p class="petit">Rien à classer sur cette période.</p>`}</section>`;
+}
 
 let periodeStats = '12m';
+let mesureStats = 'livres';
+
 function vueStats() {
+  const enCours = [...D.livres.values()].filter((l) => l.statut === 'en_cours');
+  const p = pile();
+  const mois = p.jours / 30.4;
+  const delai = mois < 1.5 ? pluriel(Math.max(1, Math.round(p.jours)), 'jour') : mois < 24 ? `${Math.round(mois)} mois` : `${Math.round(mois / 12)} ans`;
+  return h`${enteteStats('Statistiques', '#/stats')}
+    <section><h2>Lectures en cours</h2>${enCours.length ? h`<ul class="liste">${enCours.map((l) => h`<li class="en-cours"><a href="#/livre/${l.id}">${couverture(l)}</a>
+      <div><a href="#/livre/${l.id}"><b class="g-titre">${l.titre}</b></a>${progression(l)}<p class="estimation">${texteEstimation(l)}</p></div></li>`)}</ul>`
+    : h`<p class="petit">Aucun livre en cours.</p>`}</section>
+    <section><h2>Ma pile à lire</h2>${p.livres ? h`<dl class="tuiles">
+      <div><dt>${p.livres > 1 ? 'Livres' : 'Livre'} à lire</dt><dd>${nombre(p.livres)}</dd></div>
+      <div><dt>Pages</dt><dd>${nombre(p.pages)}</dd></div></dl>
+      ${p.pages > 0 && h`<p>${p.secondes ? `Il te faudrait environ ${duree(p.secondes)} de lecture pour tout finir${p.jours ? `, soit ${delai} à ton rythme des 30 derniers jours` : ''}.` : 'Le temps nécessaire s\'affichera après ta première séance chronométrée.'}</p>`}
+      ${p.secondes && !p.jours && h`<p class="petit">La durée à ton rythme s'affichera après une semaine de séances.</p>`}
+      ${p.sansPages > 0 && h`<p class="petit">${p.sansPages > 1 ? `${p.sansPages} livres sans nombre de pages ne sont pas comptés` : 'Un livre sans nombre de pages n\'est pas compté'} dans ce calcul.</p>`}`
+    : h`<p class="petit">Aucun livre « À lire » pour le moment.</p>`}</section>`;
+}
+
+function texteComparaison(c) {
+  if (!c) return null;
+  const e = c.pages - c.avant;
+  const ecart = e === 0 ? 'autant' : `${pluriel(Math.abs(e), 'page')} de ${e > 0 ? 'plus' : 'moins'}`;
+  const [quand, repere] = {
+    mois: ['Ce mois-ci', 'à la même date le mois dernier'],
+    annee: ['Cette année', `à la même date en ${c.annee - 1}`],
+    anneePassee: [`En ${c.annee}`, `en ${c.annee - 1}`],
+  }[c.type];
+  return h`<p class="comparaison">${quand} : <b>${pluriel(c.pages, 'page')}</b>, soit ${ecart} qu'${repere}.</p>`;
+}
+
+function vueBilan() {
   const choix = periodes();
   if (!choix.some(([k]) => k === periodeStats)) periodeStats = '12m';
-  const b = bilan(periodeStats);
-  const enCours = [...D.livres.values()].filter((l) => l.statut === 'en_cours');
-  const moisAvecVitesse = b.tranches.filter((t) => t.vitesse).length;
+  const b = bilan(periodeStats, mesureStats);
+  const avecVitesse = b.tranches.filter((t) => t.vitesse).length;
   const unite = b.parAn ? 'an' : 'mois';
-  return h`${enteteStats('Statistiques', '#/stats')}
-    ${enCours.length > 0 && h`<section><h2>Lectures en cours</h2><ul class="liste">${enCours.map((l) => h`<li class="en-cours"><a href="#/livre/${l.id}">${couverture(l)}</a>
-      <div><a href="#/livre/${l.id}"><b class="g-titre">${l.titre}</b></a>${progression(l)}<p class="estimation">${texteEstimation(l)}</p></div></li>`)}</ul></section>`}
-    <h2>Mon bilan</h2>
+  return h`${enteteStats('Statistiques', '#/bilan')}
     <div class="puces" role="group" aria-label="Période">${choix.map(([k, t]) => h`<button class="puce" data-action="periode" data-id="${k}" aria-pressed="${k === periodeStats}">${t}</button>`)}</div>
     <dl class="tuiles">
       <div><dt>Lectures terminées</dt><dd>${nombre(b.lectures)}</dd></div>
       <div><dt>Pages lues</dt><dd>${nombre(b.pages)}</dd></div>
       <div><dt>Temps de lecture</dt><dd>${b.secondes ? duree(b.secondes) : '0 min'}</dd></div>
       <div><dt>Vitesse moyenne</dt><dd>${b.vitesse ? h`${nombre(b.vitesse)} <small>pages/h</small>` : '–'}</dd></div></dl>
-    ${b.pages > 0 ? h`<section><h2>Pages par ${unite}</h2>${graphe(b.tranches, 'pages', { detail: (t) => pluriel(t.pages, 'page') })}</section>
-      ${moisAvecVitesse > 1 && h`<section><h2>Vitesse par ${unite} <small>pages par heure</small></h2>${graphe(b.tranches, 'vitesse', { ligne: true, detail: (t) => (t.vitesse ? `${nombre(t.vitesse)} pages/h` : 'Pas de séance') })}</section>`}
+    ${texteComparaison(comparaison(periodeStats))}
+    ${b.pages > 0 ? h`<section><h2>Pages par ${unite}</h2>${graphe(b.tranches, 'pages', { detail: (t) => pluriel(t.pages, 'page') })}
+      ${b.tranches.some((t) => t.partielle && t.pages) && h`<p class="petit">La barre claire est ${b.parAn ? 'l\'année' : 'le mois'} en cours.</p>`}</section>
+      ${avecVitesse > 1 && h`<section><h2>Vitesse par ${unite} <small>pages par heure</small></h2>${graphe(b.tranches, 'vitesse', { ligne: true, detail: (t) => (t.vitesse ? `${nombre(t.vitesse)} pages/h` : 'Vitesse inconnue') })}</section>`}
       <details><summary>Voir les chiffres en tableau</summary><table><thead><tr><th>${b.parAn ? 'Année' : 'Mois'}</th><th>Pages</th><th>Temps</th><th>Pages/h</th><th>Lus</th></tr></thead>
         <tbody>${b.tranches.map((t) => h`<tr><th>${t.long}</th><td>${nombre(t.pages)}</td><td>${t.secondes ? duree(t.secondes) : '–'}</td><td>${t.vitesse ? nombre(t.vitesse) : '–'}</td><td>${t.lectures}</td></tr>`)}</tbody></table></details>`
     : h`<p class="petit">Les pages et la vitesse s'afficheront ici dès ta première séance sur cette période.</p>`}
-    ${classement('Genres', b.genres, 'Termine un livre qui a un genre pour remplir ce classement.')}
-    ${b.genres.length > 0 && h`<p class="petit">Un livre qui a plusieurs genres compte dans chacun.</p>`}
-    ${classement('Auteurs', b.auteurs, 'Termine un livre pour remplir ce classement.')}
+    <h2>Genres et auteurs</h2>
+    <div class="puces segment" role="group" aria-label="Classer par">${Object.entries(MESURES).map(([k, [t]]) => h`<button class="puce" data-action="mesure" data-id="${k}" aria-pressed="${k === mesureStats}">${t}</button>`)}</div>
+    <p class="petit">${mesureStats === 'livres' ? 'Livres terminés, même sans séance enregistrée.' : 'D\'après tes séances, lectures en cours comprises.'} Un livre qui a plusieurs genres compte dans chacun.</p>
+    ${classement('Genres', b.genres)}${classement('Auteurs', b.auteurs)}
     ${b.sansDate > 0 && periodeStats !== 'tout' && h`<p class="petit">${b.sansDate > 1 ? `${b.sansDate} livres lus sans date de fin ne sont comptés` : 'Un livre lu sans date de fin n\'est compté'} que dans « Tout ». <a href="#/defis">Ajouter les dates</a></p>`}`;
 }
 
+let moisCalendrier = null; // premier jour du mois affiché
+let jourChoisi = null;
+const fMois = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
+function vueHabitudes() {
+  const auj = new Date();
+  moisCalendrier ??= new Date(auj.getFullYear(), auj.getMonth(), 1);
+  const [a, m] = [moisCalendrier.getFullYear(), moisCalendrier.getMonth()];
+  const c = calendrier(a, m);
+  const s = series();
+  const premier = D.seances.at(-1);
+  const choisi = c.jours.find((j) => j.cle === jourChoisi);
+  const lus = c.jours.filter((j) => j.seances);
+  const dit = (j) => (j.seances ? `${pluriel(j.pages, 'page')}${j.secondes ? ` en ${duree(j.secondes)}` : ''}` : 'pas de lecture');
+  const fleche = (sens, nom, trace, actif) => h`<button class="icone" data-action="mois" data-sens="${sens}" aria-label="${nom}" ${!actif && 'disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${trace}"/></svg></button>`;
+  return h`${enteteStats('Statistiques', '#/habitudes')}
+    <dl class="tuiles">
+      <div><dt>Série en cours</dt><dd>${pluriel(s.enCours, 'jour')}</dd></div>
+      <div><dt>Plus longue série</dt><dd>${pluriel(s.record, 'jour')}</dd></div></dl>
+    <p class="petit">Une série compte les jours d'affilée avec au moins une séance. Elle se poursuit si tu lis avant la fin de la journée.</p>
+    <section><div class="cal-tete">${fleche(-1, 'Mois précédent', 'M15 5l-7 7 7 7', premier && premier.debut < +moisCalendrier)}<h2>${fMois.format(moisCalendrier)}</h2>${fleche(1, 'Mois suivant', 'M9 5l7 7-7 7', a * 12 + m < auj.getFullYear() * 12 + auj.getMonth())}</div>
+      <div class="cal-grille cal-noms" aria-hidden="true">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x) => h`<span>${x}</span>`)}</div>
+      <div class="cal-grille">${c.jours.map((j, i) => h`<button class="cal-jour n${j.niveau} ${j.cle === jourIso() && 'auj'}" ${i === 0 && h`style="grid-column-start:${c.decalage + 1}"`}
+        data-action="jour" data-id="${j.cle}" aria-pressed="${j.cle === jourChoisi}" aria-label="${dateLongue(j.cle)} : ${dit(j)}" ${j.cle > jourIso() && 'disabled'}>${j.numero}</button>`)}</div>
+      <p class="cal-legende petit"><span>Moins de pages</span>${[1, 2, 3, 4].map((n) => h`<i class="cal-jour n${n}"></i>`)}<span>Plus de pages</span></p>
+      <p role="status">${choisi ? h`<b>${dateLongue(choisi.cle)}</b> : ${dit(choisi)}.` : lus.length ? `${pluriel(lus.length, 'jour')} de lecture et ${pluriel(lus.reduce((t, j) => t + j.pages, 0), 'page')} ce mois-là. Touche un jour pour le détail.` : 'Pas de lecture enregistrée ce mois-là.'}</p></section>`;
+}
 /* ---------- Défis ---------- */
 function etatDefi({ annee, cible }, n) {
   const auj = new Date();
@@ -799,6 +872,13 @@ const actions = {
     afficher(true);
   },
   periode(b) { periodeStats = b.dataset.id; afficher(true); },
+  mesure(b) { mesureStats = b.dataset.id; afficher(true); },
+  mois(b) {
+    moisCalendrier = new Date(moisCalendrier.getFullYear(), moisCalendrier.getMonth() + +b.dataset.sens, 1);
+    jourChoisi = null;
+    afficher(true);
+  },
+  jour(b) { jourChoisi = jourChoisi === b.dataset.id ? null : b.dataset.id; afficher(true); },
   'ouvrir-rangee'(b) { filtres[D.reglages.rangement] = b.dataset.id; afficher(); },
   async genre(b) {
     const visible = b.getAttribute('aria-pressed') !== 'true';
@@ -995,6 +1075,8 @@ const routes = [
   [/^#\/seance$/, vueSeance, 'lecture'],
   [/^#\/defis$/, vueDefis, 'stats'],
   [/^#\/stats$/, vueStats, 'stats'],
+  [/^#\/bilan$/, vueBilan, 'stats'],
+  [/^#\/habitudes$/, vueHabitudes, 'stats'],
   [/^#\/genres$/, vueGenres, 'reglages'],
   [/^#\/etageres$/, vueEtageres, 'reglages'],
   [/^#\/reglages$/, vueReglages, 'reglages'],

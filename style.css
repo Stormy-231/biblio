@@ -182,6 +182,22 @@ a.puce { text-decoration: none; }
 table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 4px; text-align: right; border-bottom: 1px solid var(--trait); font-weight: 400; } th:first-child { text-align: left; } thead th { color: var(--doux); }
 
+.segment + .tuiles { margin-top: 14px; }
+.comparaison { margin: 14px 0 0; }
+.g-barre.partielle { opacity: .5; }
+.cal-tete { display: flex; align-items: center; justify-content: space-between; margin-top: 20px; }
+.cal-tete h2 { margin: 0; } .cal-tete h2::first-letter { text-transform: uppercase; } .cal-tete .icone { margin: 0; }
+.cal-grille { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-noms { text-align: center; font-size: .8rem; color: var(--doux); margin: 4px 0; }
+.cal-jour { min-height: 44px; padding: 0; border-radius: 8px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.cal-jour:disabled { opacity: .4; }
+.n0 { background: var(--carte); } .n1 { background: color-mix(in srgb, var(--vert) 14%, var(--carte)); }
+.n2 { background: color-mix(in srgb, var(--vert) 28%, var(--carte)); } .n3 { background: color-mix(in srgb, var(--vert) 45%, var(--carte)); }
+.n4 { background: var(--vert); color: var(--sur-vert); }
+.cal-jour.auj { border-color: var(--doux); } .cal-jour[aria-pressed=true] { outline: 2px solid var(--ruban); outline-offset: 1px; }
+.cal-legende { display: flex; align-items: center; gap: 4px; margin: 12px 0; }
+.cal-legende i { width: 18px; height: 18px; min-height: 0; border-radius: 4px; } .cal-legende span { margin: 0 4px; }
+
 /* Chrono */
 .chrono { text-align: center; }
 .chrono > .couv { width: 130px; margin: 4px auto 20px; }
