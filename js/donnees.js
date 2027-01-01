@@ -249,7 +249,7 @@ export function normaliserSeance(s) {
     id: texte(s.id) || nouvelId(),
     livreId: texte(s.livreId),
     debut: entier(s.debut) ?? Date.now(),
-    duree: entier(s.duree) ?? 0, // en secondes
+    duree: entier(s.duree) ?? 0, // en secondes ; 0 si elle est inconnue
     pageDebut,
     pageFin: Math.max(pageDebut, entier(s.pageFin) ?? 0),
     modifie: entier(s.modifie) ?? Date.now(),

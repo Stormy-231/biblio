@@ -89,7 +89,7 @@ const ligneSeance = (s, avecTitre) => {
     ${avecTitre && l && couverture({ ...l, statut: '' })}
     <span class="seance-texte"><b>${avecTitre ? l?.titre : jourRelatif(s.debut)}</b>
     <span class="petit">${heure(s.debut)}, de la page ${s.pageDebut} à ${s.pageFin}</span></span>
-    <span class="seance-chiffres"><b>${duree(s.duree)}</b><span class="petit">${pluriel(s.pageFin - s.pageDebut, 'page')}</span></span>
+    <span class="seance-chiffres"><b>${s.duree ? duree(s.duree) : pluriel(s.pageFin - s.pageDebut, 'page')}</b><span class="petit">${s.duree ? pluriel(s.pageFin - s.pageDebut, 'page') : 'durée inconnue'}</span></span>
   </button></li>`;
 };
 
@@ -216,7 +216,7 @@ function vueLivre(id) {
       l.dateFin && `${l.statut === 'abandonne' ? 'abandonné' : 'terminé'} le ${dateLongue(l.dateFin)}`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}.</p>`}
     ${l.lecturesPassees.length > 0 && h`<p class="petit">Déjà lu ${l.lecturesPassees.length} fois auparavant.</p>`}
     ${l.avis && h`<h2>Mon avis</h2><p class="avis">${l.avis}</p>`}
-    <h2>Séances${ses.length > 0 && h` <small>${duree(total)} au total</small>`}</h2>
+    <h2>Séances${total > 0 && h` <small>${duree(total)} au total</small>`}</h2>
     ${ses.length ? h`<ul class="liste">${ses.map((s) => ligneSeance(s))}</ul>` : h`<p class="petit">Aucune séance pour ce livre.</p>`}
     <button class="discret large" data-action="seance-oubliee" data-id="${id}">Ajouter une séance sans chrono</button>
     <div class="duo bas">
@@ -522,7 +522,7 @@ function vueLecture() {
       ${D.chrono?.livreId === l.id ? h`<a class="bouton principal" href="#/seance">Séance en cours</a>`
         : h`<button class="principal" data-action="demarrer" data-id="${l.id}">Lire</button>`}</div></li>`)}</ul>`
     : h`<div class="vide"><p>Aucun livre en cours. Ouvre un livre et commence une séance.</p><a class="bouton principal" href="#/">Choisir un livre</a></div>`}
-    ${D.seances.length > 0 && h`<h2>Journal</h2>${[...jours].map(([j, ses]) => h`<h3>${j} <small>${duree(ses.reduce((t, s) => t + s.duree, 0))}, ${pluriel(ses.reduce((t, s) => t + s.pageFin - s.pageDebut, 0), 'page')}</small></h3>
+    ${D.seances.length > 0 && h`<h2>Journal</h2>${[...jours].map(([j, ses]) => h`<h3>${j} <small>${ses.some((s) => s.duree) && `${duree(ses.reduce((t, s) => t + s.duree, 0))}, `}${pluriel(ses.reduce((t, s) => t + s.pageFin - s.pageDebut, 0), 'page')}</small></h3>
       <ul class="liste">${ses.map((s) => ligneSeance(s, true))}</ul>`)}
       ${D.seances.length > nbSeances && h`<button class="discret large" data-action="plus-seances">Voir les séances plus anciennes</button>`}`}`;
 }
@@ -543,12 +543,12 @@ function vueSeance() {
 
 // Fenêtre commune : fin de chrono, séance sans chrono, modification.
 async function dialogueSeance(l, s, { titre, chrono = false, existante = false }) {
-  const min = s.duree == null ? '' : Math.max(1, Math.round(s.duree / 60));
+  const min = !s.duree ? '' : Math.max(1, Math.round(s.duree / 60));
   const d = await demander(h`<h2>${titre}</h2><p class="petit">${l.titre}</p>
     ${!chrono && h`<label>Début de la séance<input type="datetime-local" name="debut" value="${dateHeureLocale(s.debut)}" max="${dateHeureLocale(Date.now())}"></label>`}
     <div class="duo"><label>De la page<input type="number" inputmode="numeric" min="0" name="pageDebut" value="${s.pageDebut}"></label>
     <label>À la page<input type="number" inputmode="numeric" min="0" name="pageFin" value="${s.pageFin}" ${!existante && 'autofocus'}></label></div>
-    <div class="duo"><label>Durée en minutes<input type="number" inputmode="numeric" min="1" name="minutes" value="${min}"></label>
+    <div class="duo"><label>Minutes ${!chrono && h`<small>facultatif</small>`}<input type="number" inputmode="numeric" min="1" name="minutes" value="${min}"></label>
     <label>Pages du livre<input type="number" inputmode="numeric" min="1" name="pages" value="${l.pages}"></label></div>
     <div class="actions">${existante ? h`<button class="danger" name="supprimer" value="1" formnovalidate>Supprimer</button>`
       : h`<button type="button" class="discret" data-fermer>${chrono ? 'Continuer à lire' : 'Annuler'}</button>`}
@@ -558,7 +558,7 @@ async function dialogueSeance(l, s, { titre, chrono = false, existante = false }
       if (x.pageFin === '') return 'Indique la page où tu t\'arrêtes.';
       if (+x.pageFin < +x.pageDebut) return 'La page de fin est avant la page de début.';
       if (x.pages && +x.pageFin > +x.pages) return `Ce livre a ${x.pages} pages. Corrige la page de fin ou le nombre de pages du livre.`;
-      if (!(+x.minutes > 0) || +x.minutes > 1440) return 'Indique une durée entre 1 et 1440 minutes.';
+      if (x.minutes === '' ? chrono : !(+x.minutes >= 1 && +x.minutes <= 1440)) return `Indique une durée entre 1 et 1440 minutes${chrono ? '' : ', ou laisse la case vide'}.`;
       if (!chrono && !(new Date(x.debut) <= new Date())) return 'Indique une date de début déjà passée.';
       return null;
     },
@@ -570,7 +570,7 @@ async function dialogueSeance(l, s, { titre, chrono = false, existante = false }
     afficher(true);
     return;
   }
-  const minutes = Math.round(+d.minutes);
+  const minutes = d.minutes === '' ? 0 : Math.round(+d.minutes); // 0 : durée inconnue
   const termine = await D.enregistrerSeance({
     ...s,
     debut: chrono || d.debut === dateHeureLocale(s.debut) ? s.debut : new Date(d.debut).getTime(),
@@ -578,7 +578,7 @@ async function dialogueSeance(l, s, { titre, chrono = false, existante = false }
     pageDebut: d.pageDebut,
     pageFin: d.pageFin,
   }, { pages: +d.pages || null, finChrono: chrono });
-  message(termine ? 'Livre terminé, bravo ! Tu peux lui donner une note.' : `Séance enregistrée : ${pluriel(d.pageFin - d.pageDebut, 'page')} en ${duree(minutes * 60)}.`);
+  message(termine ? 'Livre terminé, bravo ! Tu peux lui donner une note.' : `Séance enregistrée : ${pluriel(d.pageFin - d.pageDebut, 'page')}${minutes ? ` en ${duree(minutes * 60)}` : ''}.`);
   if (termine || chrono) location.replace(termine ? `#/livre/${l.id}` : '#/lecture');
   else afficher(true);
 }
