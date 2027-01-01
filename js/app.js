@@ -1,7 +1,7 @@
 // Écrans et interactions.
 import * as D from './donnees.js';
 import { h, sansAccents, lireIsbn, duree, horloge, heure, jourRelatif, jourIso, dateLongue, dateHeureLocale, pluriel } from './outils.js';
-import { parIsbn, parTexte, telechargerCouverture, reduireImage, tailleMoyenne } from './catalogue.js';
+import { parIsbn, parTexte, telechargerCouverture, reduireImage, tailleMoyenne, petiteCouverture, complement } from './catalogue.js';
 import { scanPossible, demarrerScan } from './scan.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -229,7 +229,7 @@ let brouillon = null; // livre trouvé, en attente d'enregistrement
 function resultats() {
   return h`${rech.etat && h`<p class="petit etat">${rech.etat}</p>`}
     ${rech.liste?.length > 0 && h`<ul class="liste">${rech.liste.map((l, i) => h`<li><button class="resultat" data-action="choisir" data-i="${i}">
-      ${couverture(l)}<span><b>${l.titre}</b><span>${auteurs(l)}</span>
+      ${couverture(l, petiteCouverture(l.couvertureUrl))}<span><b>${l.titre}</b><span>${auteurs(l)}</span>
       <span class="petit">${[l.editeur, l.annee, l.pages && `${l.pages} p.`].filter(Boolean).join(', ')}</span>
       ${D.doublon(l) && h`<span class="etiquette">Déjà dans ta bibliothèque</span>`}</span></button></li>`)}</ul>`}`;
 }
@@ -270,16 +270,103 @@ async function chercherIsbn(isbn) {
   const deja = [...D.livres.values()].find((l) => l.isbn === isbn);
   if (deja) { message('Ce livre est déjà dans ta bibliothèque.'); location.hash = `#/livre/${deja.id}`; return; }
   const n = ++rech.enCours;
-  Object.assign(rech, { texte: isbn, liste: null, etat: 'Recherche du livre…' });
-  if (location.hash === '#/ajouter') afficher(); else location.replace('#/ajouter');
-  const { livre, panne } = navigator.onLine ? await parIsbn(isbn, D.reglages.cleGoogle) : { livre: null, panne: true };
-  if (n !== rech.enCours) return;
-  Object.assign(rech, { texte: '', etat: '' });
+  Object.assign(rech, { texte: '', liste: null, etat: '' });
+  brouillon = null;
+  rechercheIsbn = true;
+  depuisScan = location.hash === '#/scan';
+  if (depuisScan) location.replace('#/rapide'); else location.hash = '#/rapide';
+  const { livre, panne, suite } = navigator.onLine ? await parIsbn(isbn, D.reglages.cleGoogle) : { livre: null, panne: true };
+  if (n === rech.enCours) rechercheIsbn = false;
+  if (n !== rech.enCours || location.hash !== '#/rapide') return;
   brouillon = livre ?? { isbn };
-  if (!livre) message(panne ? 'Catalogues injoignables. Complète la fiche à la main, l\'ISBN est gardé.' : 'Livre inconnu des catalogues. Complète la fiche à la main.');
-  if (location.hash === '#/ajouter') location.hash = '#/nouveau';
+  ficheIncomplete = true;
+  if (!livre) {
+    message(panne ? 'Catalogues injoignables. Complète la fiche à la main, l\'ISBN est gardé.' : 'Livre inconnu des catalogues. Complète la fiche à la main.');
+    location.replace('#/nouveau');
+    return;
+  }
+  afficher(true);
+  completerPlusTard(isbn, livre, suite);
 }
 
+// Les catalogues lents complètent la fiche après coup, même si le livre est déjà enregistré.
+async function completerPlusTard(isbn, initial, suite) {
+  const complet = await suite;
+  if (!complet) return;
+  if (brouillon === initial) {
+    ficheIncomplete = false;
+    const ajout = complement(initial, complet);
+    Object.assign(initial, ajout);
+    if ((Object.keys(ajout).length || !initial.auteurs.length) && location.hash === '#/rapide') afficher(true);
+    return;
+  }
+  const l = [...D.livres.values()].find((x) => x.isbn === isbn);
+  if (!l) return;
+  const ajout = complement(l, complet);
+  if (ajout.genres) ajout.genres = ajout.genres.filter(D.genreVisible);
+  if (!Object.keys(ajout).length) return;
+  await D.enregistrerLivre({ ...l, ...ajout });
+  if (location.hash === `#/livre/${l.id}` && !dlg.open) afficher(true);
+  garderCouverture(D.livres.get(l.id));
+}
+
+/* Ajout rapide : l'essentiel sur un écran, avec les derniers choix déjà cochés. */
+let depuisScan = false;
+let rechercheIsbn = false;
+let ficheIncomplete = false; // des catalogues n'ont pas encore répondu
+function vueRapide() {
+  const l = brouillon;
+  if (!l) {
+    return h`${retour('Recherche du livre', '#/ajouter')}<div class="fiche-haut attente" role="status"><span class="couv"></span><div><p>Je cherche ce livre dans les catalogues…</p></div></div>`;
+  }
+  const deja = D.doublon(l);
+  const choix = D.reglages.ajout;
+  const suivant = h`<button class="${depuisScan ? 'principal' : 'discret'} large" name="suite" value="scan">Ajouter et scanner le suivant</button>`;
+  const simple = h`<button class="${depuisScan ? 'discret' : 'principal'} large" name="suite" value="fiche">Ajouter</button>`;
+  return h`${retour('Livre trouvé', '#/ajouter')}
+    ${deja && h`<p class="avertissement">Ce livre semble déjà dans ta bibliothèque. <a href="#/livre/${deja.id}">Voir sa fiche</a></p>`}
+    <section class="fiche-haut">${couverture({ ...l, statut: '' }, petiteCouverture(l.couvertureUrl))}<div>
+      <h2 class="titre-livre">${l.titre}</h2><p>${!l.auteurs.length && ficheIncomplete ? 'Recherche de l\'auteur…' : auteurs(l)}</p>
+      <p class="petit">${[l.editeur, l.annee, l.pages && `${l.pages} pages`].filter(Boolean).join(', ')}</p>
+      <p class="petit">${l.genres.filter(D.genreVisible).join(', ')}</p></div></section>
+    <form data-form="rapide">
+      <div class="puces libre" role="group" aria-label="Statut">${Object.entries(D.STATUTS).map(([k, v]) =>
+        h`<label class="puce"><input type="radio" name="statut" value="${k}" data-choix ${choix.statut === k && 'checked'}>${v}</label>`)}</div>
+      <label class="ligne"><span>Je possède ce livre</span><input type="checkbox" class="bascule" name="possede" data-choix ${choix.possede && 'checked'}></label>
+      ${depuisScan ? [suivant, simple] : [simple, suivant]}
+      <a class="bouton lien large" href="#/nouveau">Compléter ou corriger la fiche</a></form>`;
+}
+async function ajouterRapide(form, bouton) {
+  if (!brouillon) return;
+  const l = brouillon;
+  brouillon = null; // évite un double ajout
+  const { statut, possede } = D.reglages.ajout;
+  let livre;
+  try {
+    livre = await D.enregistrerLivre({
+      ...l, statut, possede, genres: l.genres.filter(D.genreVisible), pageActuelle: statut === 'lu' ? l.pages : 0,
+    });
+  } catch (e) {
+    brouillon = l;
+    throw e;
+  }
+  navigator.storage?.persist?.();
+  message(`« ${livre.titre} » est ajouté.`);
+  location.replace(bouton?.value === 'scan' ? '#/scan' : `#/livre/${livre.id}`);
+  garderCouverture(livre);
+}
+
+// Ouvre à l'avance la connexion aux catalogues, pour gagner du temps à la recherche.
+let connexionsPretes = false;
+function preparerConnexions() {
+  if (connexionsPretes) return;
+  connexionsPretes = true;
+  for (const site of ['https://openlibrary.org', 'https://catalogue.bnf.fr']) {
+    const lien = document.createElement('link');
+    Object.assign(lien, { rel: 'preconnect', href: site, crossOrigin: 'anonymous' });
+    document.head.append(lien);
+  }
+}
 function vueScan() {
   return h`${retour('Scanner', '#/ajouter')}
     <div class="camera"><video playsinline muted></video><span class="viseur" aria-hidden="true"></span></div>
@@ -410,7 +497,7 @@ async function garderCouverture(l) {
   const blob = await telechargerCouverture(l.couvertureUrl);
   const actuel = D.livres.get(l.id);
   if (!blob || !actuel || D.couvertures.has(l.id) || actuel.couvertureUrl !== l.couvertureUrl) return;
-  await D.enregistrerLivre(actuel, blob);
+  await D.enregistrerCouverture(l.id, blob);
   if (location.hash === `#/livre/${l.id}` && !dlg.open) afficher(true);
 }
 function completerCouvertures() {
@@ -670,7 +757,7 @@ const actions = {
     else await D.enregistrerDefi(ancien?.annee ?? +d.annee, +d.cible);
     afficher(true);
   },
-  choisir(b) { brouillon = rech.liste[+b.dataset.i]; location.hash = '#/nouveau'; },
+  choisir(b) { brouillon = { ...rech.liste[+b.dataset.i] }; depuisScan = false; ficheIncomplete = false; location.hash = '#/rapide'; },
   saisie() { brouillon = null; location.hash = '#/nouveau'; },
   async statut(b) {
     await D.changerStatut(b.dataset.id, b.dataset.statut);
@@ -739,6 +826,7 @@ const actions = {
 const formulaires = {
   chercher: (f) => { $('input', f).blur(); return chercher(new FormData(f).get('q')); },
   livre: enregistrerFormulaire,
+  rapide: ajouterRapide,
   async etagere(f) { if (await D.creerEtagere(new FormData(f).get('nom'))) afficher(true); },
   async genre(f) {
     const g = await D.creerGenre(new FormData(f).get('nom'));
@@ -774,7 +862,7 @@ vue.addEventListener('click', async (e) => {
 });
 vue.addEventListener('submit', (e) => {
   e.preventDefault();
-  surveiller(() => formulaires[e.target.dataset.form](e.target));
+  surveiller(() => formulaires[e.target.dataset.form](e.target, e.submitter));
 });
 vue.addEventListener('input', (e) => {
   const c = e.target;
@@ -793,11 +881,15 @@ vue.addEventListener('change', (e) => surveiller(async () => {
   const c = e.target;
   if (c.dataset.note) await D.enregistrerLivre({ ...D.livres.get(c.dataset.note), note: c.value });
   if (c.dataset.possede) await D.enregistrerLivre({ ...D.livres.get(c.dataset.possede), possede: c.checked });
+  if ('choix' in c.dataset) {
+    const f = new FormData(c.form);
+    await D.reglerMeta('ajout', { statut: f.get('statut'), possede: f.has('possede') });
+  }
   if (c.dataset.etagere) {
     await D.afficherEtagere(c.dataset.etagere, c.checked);
     if (!c.checked && filtres.etagere === c.dataset.etagere) filtres.etagere = '';
   }
-  if (c.name === 'statut' && c.value === 'lu') $('#plus').open = true;
+  if (c.name === 'statut' && c.value === 'lu' && $('#plus')) $('#plus').open = true;
   if (c.matches('[data-import]') && c.files[0]) { const f = c.files[0]; c.value = ''; await importerFichier(f); }
   if (c.matches('[data-photo]') && c.files[0]) {
     const blob = await reduireImage(c.files[0]).catch(() => null);
@@ -814,6 +906,7 @@ const routes = [
   [/^#\/livre\/([\w-]+)$/, vueLivre, 'bibliotheque'],
   [/^#\/ajouter$/, vueAjouter, 'ajouter'],
   [/^#\/nouveau$/, () => vueFormulaire(), 'ajouter'],
+  [/^#\/rapide$/, vueRapide, 'ajouter'],
   [/^#\/scan$/, vueScan, 'ajouter'],
   [/^#\/lecture$/, vueLecture, 'lecture'],
   [/^#\/seance$/, vueSeance, 'lecture'],
@@ -830,6 +923,7 @@ function afficher(surPlace = false) {
   arreterScan?.();
   arreterScan = null;
   const hash = location.hash || '#/';
+  if (hash === '#/rapide' && !brouillon && !rechercheIsbn) { location.replace('#/ajouter'); return; } // retour arrière après un ajout
   const [re, rendu, onglet] = routes.find(([r]) => r.test(hash)) ?? [/^/, vueBibliotheque, 'bibliotheque'];
   const y = scrollY;
   vue.innerHTML = rendu(hash.match(re)[1]);
@@ -844,6 +938,7 @@ function afficher(surPlace = false) {
   }
   hashAffiche = hash;
   tic();
+  if (hash === '#/scan' || hash === '#/ajouter') preparerConnexions();
   if (hash === '#/scan') lancerScan();
 }
 addEventListener('scroll', () => { if (hashAffiche === (location.hash || '#/')) positions.set(hashAffiche, scrollY); }, { passive: true });

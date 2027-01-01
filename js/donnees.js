@@ -11,40 +11,61 @@ export const couvertures = new Map(); // id du livre -> adresse locale de l'imag
 export let seances = [];
 export let chrono = null; // { livreId, pageDebut, debut, cumul, repris }
 export let defis = []; // { id, annee, cible } : nombre de lectures visé dans l'année
-export const reglages = { cleGoogle: '', derniereSauvegarde: null, rangement: '', genresPerso: [], genresExclus: [] };
-
+const REGLAGES_DEFAUT = () => ({
+  cleGoogle: '', derniereSauvegarde: null, rangement: '', genresPerso: [], genresExclus: [],
+  ajout: { statut: 'a_lire', possede: true }, // derniers choix faits à l'ajout rapide
+});
+export const reglages = REGLAGES_DEFAUT();
 const canal = new BroadcastChannel('biblio');
 export const surChangementAilleurs = (f) => { canal.onmessage = f; };
 
-// couvChangees : ids des couvertures modifiées ; les autres gardent leur adresse, déjà utilisée à l'écran.
-export async function charger(couvChangees) {
-  const t = await toutLire();
-  livres.clear(); etageres.clear();
-  const presentes = new Set(t.couvertures.map((c) => c.id));
-  for (const [id, url] of couvertures) {
-    if (!couvChangees || couvChangees.has(id) || !presentes.has(id)) {
-      URL.revokeObjectURL(url);
-      couvertures.delete(id);
-    }
+function oublierCouverture(id) {
+  if (couvertures.has(id)) URL.revokeObjectURL(couvertures.get(id));
+  couvertures.delete(id);
+}
+const parId = (liste) => new Map(liste.map((x) => [x.id, x]));
+
+// Reporte en mémoire des opérations écrites dans la base, sans tout relire.
+function integrer(operations) {
+  const tables = { livres, etageres, seances: parId(seances), defis: parId(defis) };
+  const touchees = new Set();
+  for (const [nom, action, v] of operations) {
+    touchees.add(nom);
+    if (nom === 'meta') {
+      const id = action === 'put' ? v.id : v;
+      const valeur = action === 'put' ? v.valeur : undefined;
+      if (id === 'chrono') chrono = valeur ?? null;
+      else if (Object.hasOwn(reglages, id)) reglages[id] = valeur ?? REGLAGES_DEFAUT()[id];
+    } else if (nom === 'couvertures') {
+      if (action === 'clear') [...couvertures.keys()].forEach(oublierCouverture);
+      else {
+        oublierCouverture(v.id ?? v);
+        if (action === 'put') couvertures.set(v.id, URL.createObjectURL(v.blob));
+      }
+    } else if (action === 'put') tables[nom].set(v.id, v);
+    else if (action === 'delete') tables[nom].delete(v);
+    else tables[nom].clear();
   }
-  t.livres.forEach((l) => livres.set(l.id, l));
-  t.etageres.sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).forEach((e) => etageres.set(e.id, e));
-  t.couvertures.forEach((c) => { if (!couvertures.has(c.id)) couvertures.set(c.id, URL.createObjectURL(c.blob)); });
-  defis = t.defis.sort((a, b) => b.annee - a.annee);
-  seances = t.seances.sort((a, b) => b.debut - a.debut);
-  const meta = Object.fromEntries(t.meta.map((m) => [m.id, m.valeur]));
-  chrono = meta.chrono ?? null;
-  reglages.cleGoogle = meta.cleGoogle ?? '';
-  reglages.derniereSauvegarde = meta.derniereSauvegarde ?? null;
-  reglages.rangement = meta.rangement ?? '';
-  reglages.genresPerso = meta.genresPerso ?? [];
-  reglages.genresExclus = meta.genresExclus ?? [];
+  if (touchees.has('seances')) seances = [...tables.seances.values()].sort((a, b) => b.debut - a.debut);
+  if (touchees.has('defis')) defis = [...tables.defis.values()].sort((a, b) => b.annee - a.annee);
+  if (touchees.has('etageres')) {
+    const triees = [...etageres.values()].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+    etageres.clear();
+    triees.forEach((e) => etageres.set(e.id, e));
+  }
+}
+
+export async function charger() {
+  const t = await toutLire();
+  chrono = null;
+  Object.assign(reglages, REGLAGES_DEFAUT());
+  integrer(Object.entries(t).flatMap(([nom, lignes]) => [
+    ...(nom === 'meta' ? [] : [[nom, 'clear']]), ...lignes.map((x) => [nom, 'put', x])]));
 }
 
 async function appliquer(operations) {
   await ecrire(operations);
-  await charger(new Set(operations.filter(([m]) => m === 'couvertures')
-    .flatMap(([, action, v]) => (action === 'clear' ? [...couvertures.keys()] : [v.id ?? v]))));
+  integrer(operations);
   canal.postMessage('maj');
 }
 const meta = (id, valeur) => ['meta', 'put', { id, valeur }];
@@ -93,6 +114,8 @@ export async function enregistrerLivre(livre, couverture) {
   await appliquer(ops);
   return l;
 }
+
+export const enregistrerCouverture = (id, blob) => appliquer([['couvertures', 'put', { id, blob }]]);
 
 export async function supprimerLivre(id) {
   const ops = [['livres', 'delete', id], ['couvertures', 'delete', id]];

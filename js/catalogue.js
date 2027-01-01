@@ -39,7 +39,7 @@ const fiche = (x) => ({
 });
 
 async function json(url) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`Réponse ${r.status}`);
   return r.json();
@@ -69,24 +69,17 @@ async function chercherOL(q, limite = 12) {
   });
 }
 
-async function isbnOL(isbn) {
-  const [edition, oeuvres] = await Promise.all([
-    json(`https://openlibrary.org/isbn/${isbn}.json`),
-    chercherOL(`isbn:${isbn}`, 1).catch(() => []),
-  ]);
-  if (!edition && !oeuvres[0]) return null;
-  const o = oeuvres[0] ?? fiche({ source: 'Open Library' });
-  return {
-    ...o,
-    isbn,
-    titre: edition?.title || o.titre,
-    editeur: edition?.publishers?.[0]?.replace(/[[\]]/g, '') ?? o.editeur,
-    annee: annee(edition?.publish_date) || o.annee,
-    pages: edition?.number_of_pages ?? o.pages,
-    couvertureUrl: couvOL(edition?.covers?.find((c) => c > 0)) || o.couvertureUrl,
-  };
+async function editionOL(isbn) {
+  const e = await json(`https://openlibrary.org/isbn/${isbn}.json`);
+  return e && fiche({
+    titre: e.title ?? '',
+    editeur: e.publishers?.[0]?.replace(/[[\]]/g, '') ?? '',
+    annee: annee(e.publish_date),
+    pages: e.number_of_pages ?? null,
+    couvertureUrl: couvOL(e.covers?.find((c) => c > 0)),
+    source: 'Open Library',
+  });
 }
-
 /* ---------- BnF ---------- */
 function titreBnf(t) {
   let s = t.replace(/\[[^\]]*\]/g, '');
@@ -104,7 +97,7 @@ async function chercherBnf(requete, limite = 10) {
   const p = new URLSearchParams({
     version: '1.2', operation: 'searchRetrieve', query: requete, recordSchema: 'dublincore', maximumRecords: limite,
   });
-  const r = await fetch(`https://catalogue.bnf.fr/api/SRU?${p}`, { signal: AbortSignal.timeout(15000) });
+  const r = await fetch(`https://catalogue.bnf.fr/api/SRU?${p}`, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`Réponse ${r.status}`);
   const xml = new DOMParser().parseFromString(await r.text(), 'text/xml');
   const DC = 'http://purl.org/dc/elements/1.1/';
@@ -149,25 +142,45 @@ function sources(taches) {
   });
 }
 
-// Un seul livre, en complétant une source par l'autre.
-export async function parIsbn(isbn, cleGoogle) {
-  const dix = isbn10(isbn);
-  const requete = `bib.isbn adj "${isbn}"${dix ? ` or bib.isbn adj "${dix}"` : ''}`;
-  const taches = [['Open Library', isbnOL(isbn)], ['BnF', chercherBnf(requete, 1).then((r) => r[0])]];
-  if (cleGoogle) taches.push(['Google Books', chercherGoogle(`isbn:${isbn}`, cleGoogle, 1).then((r) => r[0])]);
-  const rep = await Promise.all(sources(taches));
-  const trouves = rep.map((r) => r.resultat).filter(Boolean);
-  if (!trouves.length) return { livre: null, panne: rep.some((r) => r.erreur) };
-  const livre = fiche({ isbn });
-  for (const t of trouves) {
-    for (const [c, v] of Object.entries(t)) {
-      const vide = Array.isArray(livre[c]) ? !livre[c].length : !livre[c];
-      if (vide && v) livre[c] = v;
-    }
+const vide = (v) => (Array.isArray(v) ? !v.length : !v);
+const devinee = (url) => url?.includes('/b/isbn/'); // adresse de couverture supposée, pas toujours valable
+
+// Ce que « autre » apporte aux champs encore vides de « livre ».
+export function complement(livre, autre) {
+  const ajout = {};
+  for (const c of ['titre', 'auteurs', 'editeur', 'annee', 'pages', 'genres', 'couvertureUrl']) {
+    const aRemplir = vide(livre[c]) || (c === 'couvertureUrl' && devinee(livre[c]) && !devinee(autre[c]));
+    if (aRemplir && !vide(autre[c])) ajout[c] = autre[c];
   }
-  return { livre, panne: false };
+  return ajout;
 }
 
+// Un seul livre. Répond dès que l'essentiel est connu, sans attendre le catalogue le plus lent ;
+// « suite » donne plus tard la fiche complétée par toutes les sources.
+export function parIsbn(isbn, cleGoogle) {
+  const dix = isbn10(isbn);
+  const requete = `bib.isbn adj "${isbn}"${dix ? ` or bib.isbn adj "${dix}"` : ''}`;
+  const taches = [editionOL(isbn), chercherOL(`isbn:${isbn}`, 1).then((r) => r[0]), chercherBnf(requete, 1).then((r) => r[0])];
+  if (cleGoogle) taches.push(chercherGoogle(`isbn:${isbn}`, cleGoogle, 1).then((r) => r[0]));
+  const reponses = [];
+  let panne = false;
+  const fusion = () => {
+    const livre = fiche({ isbn });
+    reponses.forEach((r) => { if (r) Object.assign(livre, complement(livre, r)); });
+    return livre.titre ? livre : null;
+  };
+  return new Promise((ok) => {
+    let attente;
+    const rendre = () => { clearTimeout(attente); ok({ livre: fusion(), panne, suite }); };
+    const suite = Promise.all(taches.map(async (t, i) => {
+      try { reponses[i] = await t; } catch { panne = true; }
+      const l = fusion();
+      if (l?.auteurs.length && l.pages) rendre();
+      else if (l) attente ??= setTimeout(rendre, 500);
+    })).then(fusion);
+    suite.then(rendre);
+  });
+}
 // Tous les mots cherchés présents, puis le moins de mots superflus dans le titre.
 function pertinence(l, texte) {
   const mots = (t) => sansAccents(t).split(/[^a-z0-9]+/).filter(Boolean);
@@ -206,6 +219,9 @@ export async function parTexte(texte, cleGoogle, surResultats) {
 // Certaines couvertures anciennes d'Open Library n'existent qu'en taille moyenne.
 export const tailleMoyenne = (url) =>
   (/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-L\.jpg$/.test(url) ? url.replace('-L.jpg', '-M.jpg') : null);
+
+// Version légère, pour l'affichage avant l'enregistrement.
+export const petiteCouverture = (url) => (url ?? '').replace('-L.jpg', '-M.jpg');
 
 // Télécharge la couverture pour l'avoir hors ligne ; null si c'est impossible.
 export async function telechargerCouverture(url) {

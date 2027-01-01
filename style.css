@@ -104,6 +104,8 @@ summary { min-height: 48px; display: flex; align-items: center; font-weight: 600
 .details dt { color: var(--doux); } .details dd { margin: 0; }
 .avis { white-space: pre-wrap; }
 
+.attente .couv { opacity: .35; }
+
 /* Listes */
 .liste li + li { border-top: 1px solid var(--trait); }
 .liste button:not(.principal) { width: 100%; text-align: left; justify-content: flex-start; gap: 14px; padding: 12px 0; border: 0; border-radius: 0; font-weight: 400; }
