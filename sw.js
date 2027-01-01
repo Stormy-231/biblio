@@ -1,10 +1,10 @@
 // Rend l'application utilisable hors ligne.
 // À chaque modification de l'application, changer VERSION pour que le téléphone se mette à jour.
-const VERSION = '3';
+const VERSION = '4';
 const CACHE = `biblio-${VERSION}`;
 const FICHIERS = [
   './', 'style.css', 'manifest.webmanifest',
-  'js/app.js', 'js/catalogue.js', 'js/db.js', 'js/donnees.js', 'js/genres.js', 'js/outils.js', 'js/scan.js',
+  'js/app.js', 'js/catalogue.js', 'js/db.js', 'js/donnees.js', 'js/genres.js', 'js/outils.js', 'js/scan.js', 'js/stats.js',
   'icones/icone-192.png', 'icones/icone-512.png',
 ];
 

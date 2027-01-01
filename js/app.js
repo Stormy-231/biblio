@@ -3,6 +3,7 @@ import * as D from './donnees.js';
 import { h, sansAccents, lireIsbn, duree, horloge, heure, jourRelatif, jourIso, dateLongue, dateHeureLocale, pluriel } from './outils.js';
 import { parIsbn, parTexte, telechargerCouverture, reduireImage, tailleMoyenne, petiteCouverture, complement } from './catalogue.js';
 import { scanPossible, demarrerScan } from './scan.js';
+import { bilan, estimation, periodes } from './stats.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const vue = $('#vue');
@@ -198,6 +199,7 @@ function vueLivre(id) {
       <h1 class="titre-livre">${l.titre}</h1><p>${auteurs(l)}</p>
       <p class="petit">${infos}</p>${l.isbn && h`<p class="petit">ISBN ${l.isbn}</p>`}</div></section>
     ${l.statut !== 'a_lire' && progression(l)}
+    ${l.statut === 'en_cours' && h`<p>${texteEstimation(l)}</p>`}
     <div class="duo">
       ${actif ? h`<a class="bouton principal" href="#/seance">Voir la séance en cours</a>`
     : h`<button class="principal" data-action="demarrer" data-id="${id}">${l.statut === 'lu' ? 'Relire ce livre' : 'Commencer une séance'}</button>`}
@@ -620,6 +622,86 @@ function vueEtageres() {
       <input type="checkbox" class="bascule" data-etagere="${e.id}" aria-label="Afficher ${e.nom}" ${!e.exclue && 'checked'}></li>`)}</ul>`;
 }
 
+/* ---------- Statistiques ---------- */
+const nombre = (n) => Math.round(n).toLocaleString('fr-FR');
+const enteteStats = (titre, actif) => h`<header class="haut"><h1>${titre}</h1></header>
+  <nav class="puces segment" aria-label="Statistiques et défis">${[['#/stats', 'Statistiques'], ['#/defis', 'Défis']].map(([lien, t]) =>
+    h`<a class="puce" href="${lien}" ${lien === actif && h`aria-current="page"`}>${t}</a>`)}</nav>`;
+
+function texteEstimation(l) {
+  const e = estimation(l);
+  if (e.reste === null) return 'Ajoute le nombre de pages du livre pour estimer la date de fin.';
+  if (!e.vitesse) return 'La date de fin sera estimée après ta première séance.';
+  const temps = `Encore environ ${duree(e.secondes)} de lecture`;
+  if (e.date) return h`Fin estimée vers le <b>${dateLongue(e.date)}</b>. ${temps}.${e.provisoire && ' Estimation à affiner avec quelques jours de lecture de plus.'}`;
+  return `${temps}. ${e.inactif ? 'Pas de séance depuis deux semaines, donc pas de date estimée.' : 'La date de fin sera estimée après une séance sur ce livre.'}`;
+}
+
+// Graduations rondes : 3 ou 4 lignes au plus.
+function graduations(max) {
+  const brut = Math.max(max, 1) / 3;
+  const p = 10 ** Math.floor(Math.log10(brut));
+  const pas = Math.max(1, [1, 2, 5, 10].map((k) => k * p).find((x) => x >= brut));
+  return Array.from({ length: Math.ceil(Math.max(max, 1) / pas) + 1 }, (_, i) => i * pas);
+}
+
+// Graphique par mois ou par an. Toucher ou survoler une colonne affiche son détail.
+function graphe(tranches, champ, { ligne = false, detail }) {
+  const n = tranches.length;
+  const valeurs = tranches.map((t) => t[champ]);
+  const grads = graduations(Math.max(...valeurs.map((v) => v ?? 0)));
+  const haut = grads.at(-1);
+  const y = (v) => (v / haut) * 100;
+  const iMax = valeurs.indexOf(Math.max(...valeurs.map((v) => v ?? 0)));
+  const saut = Math.ceil(n / 6);
+  const traits = tranches.slice(1).map((_, i) => [i, valeurs[i], valeurs[i + 1]]).filter(([, a, b]) => a != null && b != null);
+  return h`<div class="graphe"><div class="g-zone">
+    ${grads.map((g) => h`<span class="g-trait" style="bottom:${y(g)}%"><i>${nombre(g)}</i></span>`)}
+    <div class="g-plan">${ligne && h`<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${traits.map(([i, a, b]) =>
+      h`<line x1="${((i + 0.5) / n) * 100}" y1="${100 - y(a)}" x2="${((i + 1.5) / n) * 100}" y2="${100 - y(b)}"/>`)}</svg>`}
+    ${tranches.map((t, i) => h`<button type="button" class="g-col ${i < n / 3 ? 'debut' : i >= (2 * n) / 3 ? 'fin' : ''}" aria-label="${t.long} : ${detail(t)}">
+      ${t[champ] > 0 && (ligne ? h`<span class="g-point" style="bottom:${y(t[champ])}%"></span>` : h`<span class="g-barre" style="height:${y(t[champ])}%"></span>`)}
+      ${i === iMax && t[champ] > 0 && h`<span class="g-max" style="bottom:${y(t[champ])}%">${nombre(t[champ])}</span>`}
+      <span class="g-bulle" aria-hidden="true"><b>${detail(t)}</b>${t.long}</span></button>`)}</div></div>
+    <div class="g-noms" aria-hidden="true">${tranches.map((t, i) => h`<span>${(n - 1 - i) % saut === 0 && t.court}</span>`)}</div></div>`;
+}
+
+const lignesClassement = (liste, max) => liste.map(({ nom, n }) => h`<li><span class="c-nom">${nom}</span><span class="c-nombre">${n}</span>
+  <span class="c-piste"><span style="width:${(n / max) * 100}%"></span></span></li>`);
+const classement = (titre, liste, aide) => h`<section><h2>${titre} <small>lectures terminées</small></h2>
+  ${liste.length ? h`<ul class="classement">${lignesClassement(liste.slice(0, 6), liste[0].n)}</ul>
+    ${liste.length > 6 && h`<details><summary>Voir les ${liste.length - 6} autres</summary><ul class="classement">${lignesClassement(liste.slice(6), liste[0].n)}</ul></details>`}`
+    : h`<p class="petit">${aide}</p>`}</section>`;
+
+let periodeStats = '12m';
+function vueStats() {
+  const choix = periodes();
+  if (!choix.some(([k]) => k === periodeStats)) periodeStats = '12m';
+  const b = bilan(periodeStats);
+  const enCours = [...D.livres.values()].filter((l) => l.statut === 'en_cours');
+  const moisAvecVitesse = b.tranches.filter((t) => t.vitesse).length;
+  const unite = b.parAn ? 'an' : 'mois';
+  return h`${enteteStats('Statistiques', '#/stats')}
+    ${enCours.length > 0 && h`<section><h2>Lectures en cours</h2><ul class="liste">${enCours.map((l) => h`<li class="en-cours"><a href="#/livre/${l.id}">${couverture(l)}</a>
+      <div><a href="#/livre/${l.id}"><b class="g-titre">${l.titre}</b></a>${progression(l)}<p class="estimation">${texteEstimation(l)}</p></div></li>`)}</ul></section>`}
+    <h2>Mon bilan</h2>
+    <div class="puces" role="group" aria-label="Période">${choix.map(([k, t]) => h`<button class="puce" data-action="periode" data-id="${k}" aria-pressed="${k === periodeStats}">${t}</button>`)}</div>
+    <dl class="tuiles">
+      <div><dt>Lectures terminées</dt><dd>${nombre(b.lectures)}</dd></div>
+      <div><dt>Pages lues</dt><dd>${nombre(b.pages)}</dd></div>
+      <div><dt>Temps de lecture</dt><dd>${b.secondes ? duree(b.secondes) : '0 min'}</dd></div>
+      <div><dt>Vitesse moyenne</dt><dd>${b.vitesse ? h`${nombre(b.vitesse)} <small>pages/h</small>` : '–'}</dd></div></dl>
+    ${b.pages > 0 ? h`<section><h2>Pages par ${unite}</h2>${graphe(b.tranches, 'pages', { detail: (t) => pluriel(t.pages, 'page') })}</section>
+      ${moisAvecVitesse > 1 && h`<section><h2>Vitesse par ${unite} <small>pages par heure</small></h2>${graphe(b.tranches, 'vitesse', { ligne: true, detail: (t) => (t.vitesse ? `${nombre(t.vitesse)} pages/h` : 'Pas de séance') })}</section>`}
+      <details><summary>Voir les chiffres en tableau</summary><table><thead><tr><th>${b.parAn ? 'Année' : 'Mois'}</th><th>Pages</th><th>Temps</th><th>Pages/h</th><th>Lus</th></tr></thead>
+        <tbody>${b.tranches.map((t) => h`<tr><th>${t.long}</th><td>${nombre(t.pages)}</td><td>${t.secondes ? duree(t.secondes) : '–'}</td><td>${t.vitesse ? nombre(t.vitesse) : '–'}</td><td>${t.lectures}</td></tr>`)}</tbody></table></details>`
+    : h`<p class="petit">Les pages et la vitesse s'afficheront ici dès ta première séance sur cette période.</p>`}
+    ${classement('Genres', b.genres, 'Termine un livre qui a un genre pour remplir ce classement.')}
+    ${b.genres.length > 0 && h`<p class="petit">Un livre qui a plusieurs genres compte dans chacun.</p>`}
+    ${classement('Auteurs', b.auteurs, 'Termine un livre pour remplir ce classement.')}
+    ${b.sansDate > 0 && periodeStats !== 'tout' && h`<p class="petit">${b.sansDate > 1 ? `${b.sansDate} livres lus sans date de fin ne sont comptés` : 'Un livre lu sans date de fin n\'est compté'} que dans « Tout ». <a href="#/defis">Ajouter les dates</a></p>`}`;
+}
+
 /* ---------- Défis ---------- */
 function etatDefi({ annee, cible }, n) {
   const auj = new Date();
@@ -650,7 +732,7 @@ function carteDefi(d) {
 function vueDefis() {
   const an = new Date().getFullYear();
   const sansDate = [...D.livres.values()].filter((l) => l.statut === 'lu' && !l.dateFin);
-  return h`<header class="haut"><h1>Défis de lecture</h1></header>
+  return h`${enteteStats('Défis de lecture', '#/defis')}
     ${!D.defis.some((d) => d.annee === an) && h`<section class="defi"><h2>Ton défi ${an}</h2>
       <form data-form="defi"><label>Combien de lectures veux-tu terminer cette année ?
       <input name="cible" type="number" inputmode="numeric" min="1" max="9999" placeholder="Par exemple 24"></label><p class="erreur" role="alert" hidden></p>
@@ -716,6 +798,7 @@ const actions = {
     filtres.genre = ''; filtres.etagere = '';
     afficher(true);
   },
+  periode(b) { periodeStats = b.dataset.id; afficher(true); },
   'ouvrir-rangee'(b) { filtres[D.reglages.rangement] = b.dataset.id; afficher(); },
   async genre(b) {
     const visible = b.getAttribute('aria-pressed') !== 'true';
@@ -910,7 +993,8 @@ const routes = [
   [/^#\/scan$/, vueScan, 'ajouter'],
   [/^#\/lecture$/, vueLecture, 'lecture'],
   [/^#\/seance$/, vueSeance, 'lecture'],
-  [/^#\/defis$/, vueDefis, 'defis'],
+  [/^#\/defis$/, vueDefis, 'stats'],
+  [/^#\/stats$/, vueStats, 'stats'],
   [/^#\/genres$/, vueGenres, 'reglages'],
   [/^#\/etageres$/, vueEtageres, 'reglages'],
   [/^#\/reglages$/, vueReglages, 'reglages'],
